@@ -1601,7 +1601,7 @@
           root.innerHTML = '<div class="min-h-screen flex items-center justify-center p-6 text-sm text-[var(--muted-foreground)]">Đang tải 230 câu hỏi Dung sai & Kỹ thuật đo...</div>';
         }
         try {
-          const resp = await fetch('./data/questions.json?v=1');
+          const resp = await fetch('./data/questions.json?v=2');
           const loaded = await resp.json();
           ALL_Q = loaded;
           Q_BY_ID = new Map(ALL_Q.map(q => [q.id, q]));
