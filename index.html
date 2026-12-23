@@ -551,11 +551,30 @@
       });
     };
 
+    window.startAllPractice = function (onlyUnanswered = false) {
+      let qs = getActivePool().slice();
+      let title = `Ôn toàn bộ đề (${qs.length} câu)`;
+      if (onlyUnanswered) {
+        qs = qs.filter(q => !state.progress.answered[q.id]);
+        if (qs.length === 0) {
+          alert(`Chúc mừng! Bạn đã ôn luyện hết toàn bộ ${getActivePool().length} câu hỏi rồi!`);
+          return;
+        }
+        title = `Ôn toàn bộ câu chưa làm (${qs.length} câu)`;
+      }
+      startSession({
+        mode: 'practice',
+        title,
+        questions: qs,
+        returnView: state.view === 'chapters' ? 'chapters' : 'home'
+      });
+    };
+
     window.startAllChaptersByDiff = function (diff) {
       const qs = getActivePool().filter(q => q.difficulty === diff);
       startSession({
         mode: 'practice',
-        title: `Toàn bộ 3 chương — Độ khó ${diff} (${qs.length} câu)`,
+        title: `Toàn bộ 6 chương — Độ khó ${diff} (${qs.length} câu)`,
         questions: qs,
         returnView: 'chapters'
       });
@@ -871,6 +890,32 @@
           </section>
 
           <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            <div onclick="startAllPractice(false)" class="card-press sm:col-span-2 lg:col-span-3 text-left cursor-pointer bg-[var(--card)] border-2 border-[var(--primary)]/50 hover:border-[var(--primary)] rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+              <div class="flex items-start gap-3.5 min-w-0 flex-1">
+                <div class="w-12 h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center text-2xl shrink-0 shadow-xs">🎯</div>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-base font-bold text-[var(--foreground)]">Ôn toàn bộ đề</span>
+                    <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[var(--primary)]/15 text-[var(--primary)]">Tổng ${pool.length} câu</span>
+                    ${state.progress.shuffleQuestions ? `<span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--success)]/15 text-[var(--success)]">🎲 Đang đảo câu</span>` : ''}
+                  </div>
+                  <p class="text-xs sm:text-sm text-[var(--muted-foreground)] mt-1 leading-relaxed">
+                    Luyện liên tục toàn bộ ${pool.length} câu hỏi từ Chương 1 đến Chương 6, xem ngay đáp án đúng &amp; hướng dẫn giải chi tiết từng câu.
+                  </p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0 flex-wrap">
+                ${doneCount > 0 && doneCount < pool.length ? `
+                  <button type="button" onclick="event.stopPropagation(); startAllPractice(true)" class="px-3.5 py-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] hover:border-[var(--primary)] text-xs font-semibold text-[var(--foreground)] cursor-pointer">
+                    Câu chưa làm (${pool.length - doneCount})
+                  </button>
+                ` : ''}
+                <button type="button" onclick="event.stopPropagation(); startAllPractice(false)" class="px-4 py-2.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs sm:text-sm font-bold cursor-pointer hover:opacity-90 shadow-xs">
+                  Bắt đầu ôn ${pool.length} câu →
+                </button>
+              </div>
+            </div>
+
             <button onclick="goView('exam_select')" class="card-press text-left cursor-pointer bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] rounded-2xl p-4 flex items-start gap-3.5">
               <div class="w-11 h-11 rounded-xl bg-[var(--primary)]/15 text-[var(--primary)] flex items-center justify-center text-xl shrink-0">📝</div>
               <div class="min-w-0">
@@ -1047,8 +1092,11 @@
 
           <!-- Cross-chapter quick practice by difficulty -->
           <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-2.5">
-            <div class="text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">Luyện gộp toàn bộ 6 chương theo độ khó</div>
+            <div class="text-xs font-bold uppercase tracking-wide text-[var(--muted-foreground)]">Luyện gộp toàn bộ 6 chương</div>
             <div class="flex flex-wrap gap-2">
+              <button onclick="startAllPractice(false)" class="px-3.5 py-2 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 text-xs font-bold cursor-pointer">
+                🎯 Ôn toàn bộ đề (${pool.length} câu)${sqOn ? ' 🎲' : ''}
+              </button>
               <button onclick="startAllChaptersByDiff(1)" class="px-3.5 py-2 rounded-xl bg-[var(--background)] border border-[var(--border)] hover:border-[var(--success)] text-xs font-semibold text-[var(--foreground)] cursor-pointer">
                 🟢 Toàn bộ Độ khó 1 (${allD1} câu)${sqOn ? ' 🎲' : ''}
               </button>
