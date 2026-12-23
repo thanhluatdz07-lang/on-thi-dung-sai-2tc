@@ -521,6 +521,45 @@
       window.scrollTo({ top: 0, behavior: 'instant' });
     };
 
+    window.restartPracticeSession = function (onlyWrong = false) {
+      const sess = state.session;
+      if (!sess || sess.mode !== 'practice') return;
+
+      if (onlyWrong) {
+        const wrongQs = sess.questions.filter(q => sess.answers[q.id] && sess.answers[q.id] !== q.correct);
+        if (wrongQs.length === 0) return;
+        const baseTitle = sess.title.replace(/\s*\(Làm lại câu sai\)$/, '');
+        startSession({
+          mode: 'practice',
+          title: `${baseTitle} (Làm lại câu sai)`,
+          questions: wrongQs,
+          returnView: sess.returnView
+        });
+        return;
+      }
+
+      const answeredCount = Object.keys(sess.answers).length;
+      if (answeredCount > 0 && answeredCount < sess.questions.length) {
+        const ok = confirm(`Bạn đã làm ${answeredCount}/${sess.questions.length} câu. Bạn có muốn làm lại từ đầu không?`);
+        if (!ok) return;
+      }
+
+      sess.answers = {};
+      sess.questions = sess.isShuffledQuestions
+        ? shuffleArray(sess.originalQuestions)
+        : sess.originalQuestions.slice();
+      const shouldShuffleOpts = state.progress.shuffleOptions;
+      sess.optionMap = {};
+      sess.questions.forEach(q => {
+        sess.optionMap[q.id] = buildDisplayOptions(q, shouldShuffleOpts);
+      });
+      sess.currentIndex = 0;
+      sess.startedAt = Date.now();
+      toggleGridDrawer(false);
+      render();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    };
+
     window.goView = function (v) {
       if (v !== 'quiz') stopTimer();
       state.view = v;
@@ -1322,6 +1361,37 @@
         `;
       })() : '';
 
+      const isPracticeCompleted = sess.mode === 'practice' && sess.questions.length > 0 && answeredCount === sess.questions.length;
+      const practicePct = sess.questions.length ? Math.round((correctSoFar / sess.questions.length) * 100) : 0;
+      const isLastQuestion = sess.currentIndex >= sess.questions.length - 1;
+      const showRestartOnNextBtn = sess.mode === 'practice' && isLastQuestion && (Boolean(chosen) || isPracticeCompleted);
+
+      const practiceCompleteBanner = isPracticeCompleted ? `
+        <div class="bg-[var(--card)] border-2 border-[var(--success)]/60 rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+          <div class="space-y-1 min-w-0 flex-1">
+            <div class="text-sm sm:text-base font-bold text-[var(--success)] flex items-center gap-1.5">
+              <span>🎉</span>
+              <span>Hoàn thành ${sess.questions.length}/${sess.questions.length} câu!</span>
+            </div>
+            <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">
+              Kết quả phiên này: <strong class="text-[var(--success)]">${correctSoFar} đúng</strong> •
+              <strong class="text-[var(--error)]">${wrongSoFar} sai</strong>
+              (<strong class="text-[var(--foreground)]">${practicePct}%</strong>). Bạn có thể làm lại ngay mà không cần thoát trang.
+            </p>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap shrink-0">
+            ${wrongSoFar > 0 ? `
+              <button onclick="restartPracticeSession(true)" class="px-3.5 py-2 rounded-xl bg-[var(--error)]/12 border border-[var(--error)]/40 text-xs font-bold text-[var(--error)] hover:bg-[var(--error)]/20 cursor-pointer">
+                ⚠️ Làm lại ${wrongSoFar} câu sai
+              </button>
+            ` : ''}
+            <button onclick="restartPracticeSession(false)" class="px-4 py-2 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs sm:text-sm font-bold cursor-pointer hover:opacity-90 shadow-xs">
+              🔄 Làm lại từ đầu
+            </button>
+          </div>
+        </div>
+      ` : '';
+
       return `
         <div class="bg-[var(--card)] border-b border-[var(--border)] sticky top-[54px] sm:top-[61px] z-20">
           <div class="max-w-6xl mx-auto px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2">
@@ -1346,6 +1416,9 @@
                   Bảng điểm
                 </button>
               ` : `
+                <button onclick="restartPracticeSession(false)" class="px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${isPracticeCompleted ? 'bg-[var(--primary)] border-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--background)] border-[var(--border)] text-[var(--foreground)] hover:border-[var(--primary)]'}" title="Làm lại toàn bộ các câu trong mục này từ đầu">
+                  🔄 Làm lại
+                </button>
                 <button onclick="toggleSessionQuestionShuffle()" class="px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${sess.isShuffledQuestions ? 'bg-[var(--primary)]/15 border-[var(--primary)] text-[var(--primary)]' : 'bg-[var(--background)] border-[var(--border)] text-[var(--muted-foreground)]'}" title="Bật/tắt đảo thứ tự các câu hỏi">
                   🎲 Đảo câu: ${sess.isShuffledQuestions ? 'BẬT' : 'TẮT'}
                 </button>
@@ -1365,6 +1438,7 @@
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             <!-- Left: Question & Options -->
             <div class="lg:col-span-8 space-y-4">
+              ${practiceCompleteBanner}
               <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 sm:p-6 space-y-4">
                 <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border)]">
                   <div class="flex flex-wrap items-center gap-1.5">
@@ -1401,9 +1475,15 @@
                   <kbd class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">←</kbd> <kbd class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">→</kbd> chuyển câu •
                   <kbd class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">B</kbd> lưu
                 </div>
-                <button onclick="jumpToQuestion(${sess.currentIndex + 1})" ${sess.currentIndex >= sess.questions.length - 1 ? 'disabled' : ''} class="px-5 py-2.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:opacity-90">
-                  Câu tiếp →
-                </button>
+                ${showRestartOnNextBtn ? `
+                  <button onclick="restartPracticeSession(false)" class="px-5 py-2.5 rounded-xl bg-[var(--success)] text-white text-sm font-semibold cursor-pointer hover:opacity-90">
+                    🔄 Làm lại từ đầu
+                  </button>
+                ` : `
+                  <button onclick="jumpToQuestion(${sess.currentIndex + 1})" ${isLastQuestion ? 'disabled' : ''} class="px-5 py-2.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-sm font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:opacity-90">
+                    Câu tiếp →
+                  </button>
+                `}
               </div>
             </div>
 
@@ -1439,9 +1519,15 @@
               <span>📋 ${sess.currentIndex + 1}/${sess.questions.length}</span>
               ${sess.mode === 'practice' || sess.submitted ? `<span class="text-[10px] font-semibold"><span class="text-[var(--success)]">✓${correctSoFar}</span> <span class="text-[var(--error)]">✕${wrongSoFar}</span></span>` : `<span class="text-[10px] text-[var(--primary)]">Đã chọn ${answeredCount}</span>`}
             </button>
-            <button onclick="jumpToQuestion(${sess.currentIndex + 1})" ${sess.currentIndex >= sess.questions.length - 1 ? 'disabled' : ''} class="col-span-4 min-h-[44px] px-2 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer disabled:opacity-35 active:scale-95 transition-transform shadow-xs">
-              Câu tiếp →
-            </button>
+            ${showRestartOnNextBtn ? `
+              <button onclick="restartPracticeSession(false)" class="col-span-4 min-h-[44px] px-2 rounded-xl bg-[var(--success)] text-white text-xs font-bold cursor-pointer active:scale-95 transition-transform shadow-xs">
+                🔄 Làm lại
+              </button>
+            ` : `
+              <button onclick="jumpToQuestion(${sess.currentIndex + 1})" ${isLastQuestion ? 'disabled' : ''} class="col-span-4 min-h-[44px] px-2 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer disabled:opacity-35 active:scale-95 transition-transform shadow-xs">
+                Câu tiếp →
+              </button>
+            `}
           </div>
         </div>
       `;
