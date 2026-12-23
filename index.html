@@ -162,6 +162,7 @@
     const state = {
       progress: loadProgress(),
       view: 'home', // 'home' | 'chapters' | 'exam_select' | 'quiz' | 'exam_result' | 'lookup'
+      examTab: 40, // 40 | 50
       session: null,
       timerInterval: null,
       lookup: {
@@ -225,7 +226,7 @@
       }
     }
 
-    function startSession({ mode, title, questions, durationSec = 0, returnView = 'home', examSetIdx = null, forceShuffleQuestions = null }) {
+    function startSession({ mode, title, questions, durationSec = 0, returnView = 'home', examSetIdx = null, examSetKey = null, examCount = null, examMinutes = null, forceShuffleQuestions = null }) {
       stopTimer();
       if (!questions || questions.length === 0) {
         alert('Không có câu hỏi nào trong mục này!');
@@ -249,6 +250,9 @@
         title,
         returnView,
         examSetIdx,
+        examSetKey,
+        examCount,
+        examMinutes,
         originalQuestions,
         questions: activeQuestions,
         isShuffledQuestions: doShuffleQ,
@@ -383,10 +387,13 @@
 
       sess.result = { correctCount, total, pct, passed, elapsedSec, byChapter };
 
-      if (sess.examSetIdx !== null && sess.examSetIdx !== undefined) {
-        const prev = state.progress.examSetScores[sess.examSetIdx];
+      const scoreKey = sess.examSetKey !== null && sess.examSetKey !== undefined
+        ? sess.examSetKey
+        : sess.examSetIdx;
+      if (scoreKey !== null && scoreKey !== undefined) {
+        const prev = state.progress.examSetScores[scoreKey];
         if (!prev || correctCount >= prev.correctCount) {
-          state.progress.examSetScores[sess.examSetIdx] = { correctCount, total, passed };
+          state.progress.examSetScores[scoreKey] = { correctCount, total, passed };
         }
       }
 
@@ -666,16 +673,48 @@
       });
     };
 
+    window.setExamTab = function (tab) {
+      state.examTab = tab === 50 ? 50 : 40;
+      render();
+    };
+
     window.startPresetExam = function (count, minutes, setIdx) {
-      const qs = createBalancedExam(count, setIdx);
+      const seedIdx = setIdx === null ? null : (count === 40 ? setIdx : setIdx + count * 10);
+      const qs = createBalancedExam(count, seedIdx);
       const label = setIdx === null ? `Đề ngẫu nhiên (${count} câu)` : `Đề thi số ${setIdx + 1} (${count} câu)`;
+      const examSetKey = setIdx === null ? null : (count === 40 ? String(setIdx) : `${count}_${setIdx}`);
       startSession({
         mode: 'exam',
         title: label,
         questions: qs,
         durationSec: minutes * 60,
         returnView: 'exam_select',
-        examSetIdx: setIdx
+        examSetIdx: setIdx,
+        examSetKey,
+        examCount: count,
+        examMinutes: minutes
+      });
+    };
+
+    window.retryCurrentExam = function () {
+      const sess = state.session;
+      if (!sess || sess.mode !== 'exam') return;
+      if (sess.examSetIdx !== null && sess.examSetIdx !== undefined) {
+        const count = sess.examCount || sess.questions.length;
+        const minutes = sess.examMinutes || Math.round((sess.durationSec || count * 60) / 60);
+        window.startPresetExam(count, minutes, sess.examSetIdx);
+        return;
+      }
+      startSession({
+        mode: 'exam',
+        title: sess.title,
+        questions: sess.originalQuestions,
+        durationSec: sess.durationSec,
+        returnView: sess.returnView || 'exam_select',
+        examSetIdx: null,
+        examSetKey: null,
+        examCount: sess.examCount || sess.originalQuestions.length,
+        examMinutes: sess.examMinutes || Math.round((sess.durationSec || 0) / 60)
       });
     };
 
@@ -770,6 +809,72 @@
         toggleBookmark(q.id);
       }
     });
+
+    // Touch swipe navigation on mobile in quiz view:
+    // Left -> Right (dx > 0): Next question | Right -> Left (dx < 0): Previous question
+    let swipeStartX = 0;
+    let swipeStartY = 0;
+    let swipeStartTime = 0;
+    let swipeEligible = false;
+
+    function isInsideHorizontalScroller(el) {
+      let cur = el;
+      while (cur && cur !== document.body) {
+        if (cur.scrollWidth > cur.clientWidth + 6) {
+          const ov = window.getComputedStyle(cur).overflowX;
+          if (ov === 'auto' || ov === 'scroll') return true;
+        }
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+
+    document.addEventListener('touchstart', (e) => {
+      swipeEligible = false;
+      if (state.view !== 'quiz' || !state.session) return;
+      if (e.touches.length !== 1) return;
+      const lb = document.getElementById('lightbox');
+      const dr = document.getElementById('grid-drawer');
+      if (lb && !lb.classList.contains('hidden')) return;
+      if (dr && !dr.classList.contains('hidden')) return;
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+      if (e.target && isInsideHorizontalScroller(e.target)) return;
+
+      const t = e.touches[0];
+      swipeStartX = t.clientX;
+      swipeStartY = t.clientY;
+      swipeStartTime = Date.now();
+      swipeEligible = true;
+    }, { passive: true });
+
+    document.addEventListener('touchend', (e) => {
+      if (!swipeEligible) return;
+      swipeEligible = false;
+      if (state.view !== 'quiz' || !state.session) return;
+      if (!e.changedTouches || e.changedTouches.length !== 1) return;
+
+      const t = e.changedTouches[0];
+      const dx = t.clientX - swipeStartX;
+      const dy = t.clientY - swipeStartY;
+      const dt = Date.now() - swipeStartTime;
+
+      if (dt > 750) return;
+      if (Math.abs(dx) < 55) return;
+      if (Math.abs(dx) < Math.abs(dy) * 1.35) return;
+
+      const sess = state.session;
+      if (dx > 0) {
+        // Vuốt từ trái sang phải -> Câu tiếp theo
+        if (sess.currentIndex < sess.questions.length - 1) {
+          jumpToQuestion(sess.currentIndex + 1);
+        }
+      } else {
+        // Vuốt từ phải sang trái -> Câu trước đó
+        if (sess.currentIndex > 0) {
+          jumpToQuestion(sess.currentIndex - 1);
+        }
+      }
+    }, { passive: true });
 
     // ==================== RENDERERS ====================
 
@@ -929,28 +1034,28 @@
           </section>
 
           <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            <div onclick="startAllPractice(false)" class="card-press sm:col-span-2 lg:col-span-3 text-left cursor-pointer bg-[var(--card)] border-2 border-[var(--primary)]/50 hover:border-[var(--primary)] rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
-              <div class="flex items-start gap-3.5 min-w-0 flex-1">
-                <div class="w-12 h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center text-2xl shrink-0 shadow-xs">🎯</div>
-                <div class="min-w-0">
+            <div onclick="startAllPractice(false)" class="card-press sm:col-span-2 lg:col-span-3 text-left cursor-pointer bg-[var(--card)] border-2 border-[var(--primary)]/50 hover:border-[var(--primary)] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 sm:gap-4 shadow-xs">
+              <div class="flex items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
+                <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center text-xl sm:text-2xl shrink-0 shadow-xs">🎯</div>
+                <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-2 flex-wrap">
-                    <span class="text-base font-bold text-[var(--foreground)]">Ôn toàn bộ đề</span>
+                    <span class="text-sm sm:text-base font-bold text-[var(--foreground)]">Ôn toàn bộ đề</span>
                     <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[var(--primary)]/15 text-[var(--primary)]">Tổng ${pool.length} câu</span>
                     ${state.progress.shuffleQuestions ? `<span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--success)]/15 text-[var(--success)]">🎲 Đang đảo câu</span>` : ''}
                   </div>
                   <p class="text-xs sm:text-sm text-[var(--muted-foreground)] mt-1 leading-relaxed">
-                    Luyện liên tục toàn bộ ${pool.length} câu hỏi từ Chương 1 đến Chương 6, xem ngay đáp án đúng &amp; hướng dẫn giải chi tiết từng câu.
+                    Luyện liên tục toàn bộ ${pool.length} câu từ Chương 1 đến Chương 6, xem ngay đáp án &amp; lời giải chi tiết.
                   </p>
                 </div>
               </div>
-              <div class="flex items-center gap-2 shrink-0 flex-wrap">
+              <div class="${doneCount > 0 && doneCount < pool.length ? 'grid grid-cols-2 sm:flex sm:items-center' : 'flex'} gap-2 w-full sm:w-auto shrink-0">
                 ${doneCount > 0 && doneCount < pool.length ? `
-                  <button type="button" onclick="event.stopPropagation(); startAllPractice(true)" class="px-3.5 py-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] hover:border-[var(--primary)] text-xs font-semibold text-[var(--foreground)] cursor-pointer">
-                    Câu chưa làm (${pool.length - doneCount})
+                  <button type="button" onclick="event.stopPropagation(); startAllPractice(true)" class="min-h-[44px] w-full sm:w-auto px-3.5 py-2.5 rounded-xl bg-[var(--background)] border border-[var(--border)] hover:border-[var(--primary)] text-xs font-semibold text-[var(--foreground)] cursor-pointer flex items-center justify-center text-center">
+                    Chưa làm (${pool.length - doneCount})
                   </button>
                 ` : ''}
-                <button type="button" onclick="event.stopPropagation(); startAllPractice(false)" class="px-4 py-2.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs sm:text-sm font-bold cursor-pointer hover:opacity-90 shadow-xs">
-                  Bắt đầu ôn ${pool.length} câu →
+                <button type="button" onclick="event.stopPropagation(); startAllPractice(false)" class="min-h-[44px] w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs sm:text-sm font-bold cursor-pointer hover:opacity-90 shadow-xs flex items-center justify-center text-center">
+                  Ôn ${pool.length} câu →
                 </button>
               </div>
             </div>
@@ -958,11 +1063,11 @@
             <button onclick="goView('exam_select')" class="card-press text-left cursor-pointer bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] rounded-2xl p-4 flex items-start gap-3.5">
               <div class="w-11 h-11 rounded-xl bg-[var(--primary)]/15 text-[var(--primary)] flex items-center justify-center text-xl shrink-0">📝</div>
               <div class="min-w-0">
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-2 flex-wrap">
                   <span class="text-sm font-bold text-[var(--foreground)]">Thi thử theo đề</span>
-                  <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--primary)]/15 text-[var(--primary)]">20 đề</span>
+                  <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--primary)]/15 text-[var(--primary)]">40 &amp; 50 câu</span>
                 </div>
-                <p class="text-xs text-[var(--muted-foreground)] mt-1 leading-relaxed">20 bộ đề chuẩn 40 câu + tạo đề ngẫu nhiên 25/40/50 câu bấm giờ, chấm Đạt ≥ 80%.</p>
+                <p class="text-xs text-[var(--muted-foreground)] mt-1 leading-relaxed">20 bộ đề cố định cho cả đề 40 câu &amp; 50 câu, kèm đề ngẫu nhiên 25/40/50 câu bấm giờ, chấm Đạt ≥ 80%.</p>
               </div>
             </button>
 
@@ -1155,6 +1260,14 @@
 
     function renderExamSelectView() {
       const presetSets = Array.from({ length: 20 }, (_, i) => i);
+      const tab = state.examTab === 50 ? 50 : 40;
+      const scores = state.progress.examSetScores || {};
+      const getSetKey = (count, i) => (count === 40 ? String(i) : `${count}_${i}`);
+      const done40 = presetSets.filter(i => Boolean(scores[getSetKey(40, i)])).length;
+      const done50 = presetSets.filter(i => Boolean(scores[getSetKey(50, i)])).length;
+      const activeDone = tab === 50 ? done50 : done40;
+      const passTarget = Math.ceil(tab * 0.8);
+
       return `
         <main class="max-w-5xl w-full mx-auto px-4 py-5 space-y-5 flex-1">
           <div class="flex items-center justify-between gap-2">
@@ -1165,41 +1278,57 @@
             <div class="w-16"></div>
           </div>
 
-          <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 space-y-3">
-            <h3 class="text-sm font-bold text-[var(--foreground)]">Tạo đề thi ngẫu nhiên</h3>
-            <p class="text-xs text-[var(--muted-foreground)]">Câu hỏi được bốc ngẫu nhiên cân đối giữa 6 chương (Dung sai, Nhám, Lắp ghép trơn, Ren & Bánh răng, Chuỗi kích thước, Kỹ thuật đo). Đạt yêu cầu khi trả lời đúng ≥ 80%.</p>
+          <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 space-y-3">
+            <h3 class="text-sm font-bold text-[var(--foreground)]">Chọn chế độ thi thử</h3>
+            <p class="text-xs text-[var(--muted-foreground)]">Câu hỏi được bốc cân đối giữa 6 chương (Dung sai, Nhám, Lắp ghép trơn, Ren &amp; Bánh răng, Chuỗi kích thước, Kỹ thuật đo). Đạt yêu cầu khi trả lời đúng ≥ 80%.</p>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-              <button onclick="startPresetExam(25, 25, null)" class="card-press p-4 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-left cursor-pointer">
-                <div class="text-sm font-bold">⚡ Đề nhanh 25 câu</div>
-                <div class="text-xs opacity-90 mt-1">Thời gian: 25 phút • Đạt ≥ 20/25</div>
+              <button onclick="startPresetExam(25, 25, null)" class="card-press p-4 rounded-xl bg-[var(--background)] border border-[var(--border)] hover:border-[var(--primary)] text-left cursor-pointer">
+                <div class="text-sm font-bold text-[var(--foreground)]">⚡ Đề nhanh 25 câu</div>
+                <div class="text-xs text-[var(--muted-foreground)] mt-1">Ngẫu nhiên • 25 phút • Đạt ≥ 20/25</div>
               </button>
-              <button onclick="startPresetExam(40, 40, null)" class="card-press p-4 rounded-xl bg-[var(--background)] border border-[var(--primary)] text-left cursor-pointer">
-                <div class="text-sm font-bold text-[var(--foreground)]">📝 Đề chuẩn 40 câu</div>
-                <div class="text-xs text-[var(--muted-foreground)] mt-1">Thời gian: 40 phút • Đạt ≥ 32/40</div>
+              <button onclick="setExamTab(40)" class="card-press p-4 rounded-xl text-left cursor-pointer transition-colors ${tab === 40 ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-xs' : 'bg-[var(--background)] border border-[var(--border)] hover:border-[var(--primary)] text-[var(--foreground)]'}">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-sm font-bold">📝 Đề chuẩn 40 câu</span>
+                  <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${tab === 40 ? 'bg-white/20 text-white' : 'bg-[var(--primary)]/12 text-[var(--primary)]'}">${done40}/20 đề</span>
+                </div>
+                <div class="text-xs ${tab === 40 ? 'opacity-90' : 'text-[var(--muted-foreground)]'} mt-1">20 bộ đề cố định • 40 phút • Đạt ≥ 32/40</div>
               </button>
-              <button onclick="startPresetExam(50, 50, null)" class="card-press p-4 rounded-xl bg-[var(--background)] border border-[var(--border)] hover:border-[var(--primary)] text-left cursor-pointer">
-                <div class="text-sm font-bold text-[var(--foreground)]">🏆 Đề tổng lực 50 câu</div>
-                <div class="text-xs text-[var(--muted-foreground)] mt-1">Thời gian: 50 phút • Đạt ≥ 40/50</div>
+              <button onclick="setExamTab(50)" class="card-press p-4 rounded-xl text-left cursor-pointer transition-colors ${tab === 50 ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-xs' : 'bg-[var(--background)] border border-[var(--border)] hover:border-[var(--primary)] text-[var(--foreground)]'}">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-sm font-bold">🏆 Đề tổng lực 50 câu</span>
+                  <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${tab === 50 ? 'bg-white/20 text-white' : 'bg-[var(--primary)]/12 text-[var(--primary)]'}">${done50}/20 đề</span>
+                </div>
+                <div class="text-xs ${tab === 50 ? 'opacity-90' : 'text-[var(--muted-foreground)]'} mt-1">20 bộ đề cố định • 50 phút • Đạt ≥ 40/50</div>
               </button>
             </div>
           </section>
 
-          <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 space-y-3">
-            <div class="flex items-center justify-between flex-wrap gap-2">
-              <h3 class="text-sm font-bold text-[var(--foreground)]">20 Bộ đề thi cố định (40 câu / 40 phút)</h3>
-              <span class="text-xs text-[var(--muted-foreground)]">Đã hoàn thành: ${Object.keys(state.progress.examSetScores || {}).length}/20 đề</span>
+          <section class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h3 class="text-sm sm:text-base font-bold text-[var(--foreground)]">
+                  ${tab === 40 ? '📝 20 Bộ đề chuẩn 40 câu (40 phút)' : '🏆 20 Bộ đề tổng lực 50 câu (50 phút)'}
+                </h3>
+                <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
+                  Đã hoàn thành: <strong class="text-[var(--foreground)]">${activeDone}/20 đề</strong> • Yêu cầu Đạt ≥ ${passTarget}/${tab} câu
+                </p>
+              </div>
+              <button onclick="startPresetExam(${tab}, ${tab}, null)" class="min-h-[40px] w-full sm:w-auto px-4 py-2 rounded-xl bg-[var(--primary)]/12 border border-[var(--primary)]/40 text-[var(--primary)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] text-xs font-bold cursor-pointer transition-colors">
+                🎲 Tạo đề ngẫu nhiên ${tab} câu
+              </button>
             </div>
+
             <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3">
               ${presetSets.map(i => {
-                const sc = (state.progress.examSetScores || {})[i];
+                const sc = scores[getSetKey(tab, i)];
                 const badge = sc
                   ? `<div class="text-[11px] font-bold ${sc.passed ? 'text-[var(--success)]' : 'text-[var(--error)]'}">${sc.correctCount}/${sc.total} • ${sc.passed ? 'ĐẠT' : 'CHƯA ĐẠT'}</div>`
-                  : `<div class="text-xs text-[var(--muted-foreground)]">40 câu • 40 phút</div>`;
+                  : `<div class="text-xs text-[var(--muted-foreground)]">${tab} câu • ${tab} phút</div>`;
                 const borderCls = sc
                   ? (sc.passed ? 'border-[var(--success)]/50 bg-[var(--success)]/5' : 'border-[var(--warning)]/50 bg-[var(--warning)]/5')
                   : 'border-[var(--border)] bg-[var(--background)]';
                 return `
-                  <button onclick="startPresetExam(40, 40, ${i})" class="card-press p-3.5 rounded-xl border hover:border-[var(--primary)] text-center cursor-pointer space-y-1 ${borderCls}">
+                  <button onclick="startPresetExam(${tab}, ${tab}, ${i})" class="card-press p-3.5 rounded-xl border hover:border-[var(--primary)] text-center cursor-pointer space-y-1 ${borderCls}">
                     <div class="text-sm font-bold text-[var(--foreground)]">Đề số ${i + 1}</div>
                     ${badge}
                   </button>
@@ -1412,6 +1541,9 @@
                   Nộp (${answeredCount}/${sess.questions.length})
                 </button>
               ` : sess.mode === 'exam' && sess.submitted ? `
+                <button onclick="retryCurrentExam()" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] text-xs font-semibold text-[var(--foreground)] cursor-pointer">
+                  🔄 Làm lại
+                </button>
                 <button onclick="goView('exam_result')" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold cursor-pointer">
                   Bảng điểm
                 </button>
@@ -1463,6 +1595,10 @@
                 </div>
 
                 ${feedbackBanner}
+              </div>
+
+              <div class="lg:hidden text-center text-[11px] text-[var(--muted-foreground)] select-none">
+                👆 Vuốt trái → phải: Câu tiếp • Vuốt phải → trái: Câu trước
               </div>
 
               <!-- Desktop Navigation Row -->
@@ -1569,6 +1705,9 @@
             <div class="flex flex-wrap items-center justify-center gap-2.5 pt-3">
               <button onclick="reviewExam('all')" class="px-4 py-2.5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold cursor-pointer hover:opacity-90">
                 Xem lại chi tiết &amp; lời giải
+              </button>
+              <button onclick="retryCurrentExam()" class="px-4 py-2.5 rounded-xl bg-[var(--success)] text-white text-xs font-bold cursor-pointer hover:opacity-90">
+                🔄 Làm lại đề này
               </button>
               ${wrongCount > 0 ? `
                 <button onclick="reviewExam('wrong')" class="px-4 py-2.5 rounded-xl bg-[var(--error)]/15 text-[var(--error)] border border-[var(--error)]/40 text-xs font-bold cursor-pointer">
