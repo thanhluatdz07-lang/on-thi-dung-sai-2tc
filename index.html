@@ -1874,10 +1874,33 @@
           root.innerHTML = '<div class="min-h-screen flex items-center justify-center p-6 text-sm text-[var(--muted-foreground)]">Đang tải 230 câu hỏi Dung sai & Kỹ thuật đo...</div>';
         }
         try {
-          const resp = await fetch('./data/questions.json?v=2');
+          const resp = await fetch('./data/questions.json?v=3');
           const loaded = await resp.json();
           ALL_Q = loaded;
           Q_BY_ID = new Map(ALL_Q.map(q => [q.id, q]));
+          let changed = false;
+          const wrongSet = new Set(state.progress.wrongIds || []);
+          for (const [qid, entry] of Object.entries(state.progress.answered || {})) {
+            const q = Q_BY_ID.get(qid);
+            if (q && entry && entry.chosenOriginalKey) {
+              const nowCorrect = entry.chosenOriginalKey === q.correct;
+              if (entry.correct !== nowCorrect) {
+                entry.correct = nowCorrect;
+                changed = true;
+              }
+              if (!nowCorrect && !wrongSet.has(qid)) {
+                wrongSet.add(qid);
+                changed = true;
+              } else if (nowCorrect && wrongSet.has(qid)) {
+                wrongSet.delete(qid);
+                changed = true;
+              }
+            }
+          }
+          if (changed) {
+            state.progress.wrongIds = Array.from(wrongSet);
+            saveProgress();
+          }
         } catch (err) {
           console.error('Failed to load questions.json', err);
         }
